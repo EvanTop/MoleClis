@@ -1,0 +1,15 @@
+#!/bin/bash
+# Mole alias: locate the installed mole entrypoint at runtime.
+set -euo pipefail
+for candidate in \
+    "$HOME/.config/mole/bin/mole" \
+    "$HOME/.local/share/mole/bin/mole" \
+    "/opt/mole/bin/mole" \
+    "/opt/homebrew/bin/mole" \
+    "/usr/local/bin/mole"; do
+    if [ -x "$candidate" ]; then
+        exec "$candidate" "$@"
+    fi
+done
+printf '%s\n' "mo: 找不到已安装的 mole，请先运行 install.sh" >&2
+exit 127

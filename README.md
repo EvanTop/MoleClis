@@ -1,0 +1,91 @@
+# MoleFan
+
+**Mole CLI + 本地 Web 面板 · macOS 离线安装包（免 Homebrew）**
+
+把 [Mole](https://github.com/tw93/Mole) 的磁盘清理能力与一套本地 Web 面板打包在一起，解压即可安装使用；面板额外集成了基于 AppleSMC 的风扇查看与转速控制。
+
+> Mole CLI + local Web panel, shipped as an offline bundle for macOS — no Homebrew required. The panel adds AppleSMC-based fan monitoring and manual fan-speed control on top of Mole's clean / optimize / uninstall / status capabilities.
+
+---
+
+## 特性
+
+| 能力 | 说明 |
+|---|---|
+| **零依赖安装** | 不需要 Homebrew、不需要编译；解压后运行 `install.sh` 即完成安装 |
+| **完整 CLI** | `mo clean` / `status` / `analyze` / `optimize` / `purge` / `slim` / `uninstall` / `installer` / `history` / `touchid` / `completion` |
+| **本地 Web 面板** | 单文件 Python（标准库），仅监听 `127.0.0.1`，随机 token 鉴权 |
+| **磁盘分析** | 可视化大文件/目录占用，支持跳转文件位置 |
+| **风扇控制** | 状态读取、转速预设、守护进程管理，写操作经 Terminal 二次确认 |
+| **安全边界** | 危险动作不代执行，一律打开 Terminal 预填命令由用户回车确认 |
+| **可移植** | 主程序改造为自定位模式，`<pkg>/mole` 与 `<pkg>/bin/mole` 两种布局均可运行 |
+
+## 快速开始
+
+```bash
+git clone https://github.com/EvanTop/MoleFan.git
+cd MoleFan
+chmod +x install.sh && ./install.sh
+# 按提示把 ~/.local/bin 加入 PATH，然后
+source ~/.zshrc
+mo --version      # 应输出 Mole version 1.62.0
+```
+
+启动 Web 面板：
+
+```bash
+./start-panel.sh
+# 浏览器打开 http://127.0.0.1:8791
+# 端口被占用时可换端口：MOLE_PANEL_PORT=8792 ./start-panel.sh
+```
+
+安装后的落位：
+
+| 内容 | 路径 |
+|---|---|
+| 主程序与子命令 | `~/.config/mole/bin/` |
+| 工具库 | `~/.config/mole/lib/` |
+| `mo` 别名 | `~/.local/bin/mo` |
+
+## 目录结构
+
+```
+├── install.sh              # 一键安装（整目录安装 bin/ 与 lib/，可重复执行就地升级）
+├── start-panel.sh          # 启动 Web 面板（端口占用检测 + 启动探活）
+├── LICENSE                 # GPL-3.0（继承自 Mole）
+└── Mole-Package/
+    ├── bin/
+    │   ├── mole            # 主程序（自定位 lib/）
+    │   ├── *.sh            # 全部子命令
+    │   ├── analyze-go      # 磁盘分析二进制（arm64）
+    │   └── status-go       # 系统状态二进制（arm64）
+    ├── lib/                # core / clean / manage / optimize / ui / check / uninstall
+    └── panel/
+        ├── mole_panel.py   # Web 面板单文件本体
+        └── mo              # 面板侧 mo 别名（运行时定位）
+```
+
+## 环境要求
+
+- macOS（**arm64 / Apple Silicon**；`analyze-go`、`status-go` 为 arm64 二进制，Intel Mac 上仅 `mo analyze`、`mo status` 的加速路径失效，其余功能不受影响）
+- Python 3.9+（macOS 自带，用于面板）
+- 风扇控制依赖 AppleSMC，写转速需要 sudo
+
+## 已知约束
+
+- 面板固定监听回环地址，不对外暴露；token 每次启动重新生成，由服务端注入首页。
+- `mo update` 会从 GitHub 拉取官方新版本并覆盖本地 CLI，改造过的自定位逻辑会被官方脚本替换。
+- 本仓库包含约 8MB 的 Go 二进制；后续版本更新建议以 Release 附件形式分发，避免 git 历史膨胀。
+
+## 致谢
+
+- [tw93/Mole](https://github.com/tw93/Mole) — Mole CLI 本体（GPL-3.0）
+- [iyowei/clis](https://github.com/iyowei/clis) — `@iyowei/fan-cli`，面板风扇控制模块的命令来源
+
+## License
+
+本仓库中的 Mole 相关代码与二进制继承 **GPL-3.0**，详见 [LICENSE](LICENSE)。Web 面板部分由本项目自行编写，同样以 GPL-3.0 发布以保持整体兼容。
+
+---
+
+> 仅供个人在自己拥有的设备上使用。清理与卸载操作涉及文件删除，请务必先用 `mo clean --dry-run` 预览范围。
