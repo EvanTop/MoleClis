@@ -1028,6 +1028,13 @@ HTML = r"""<!DOCTYPE html>
   .grid4 > .card .k:last-child {
     margin-top: auto; border-top: 1px dashed var(--line); padding-top: 8px;
   }
+  /* 与 KPI 卡同构的双列卡（总览热点温度 / 风扇） */
+  .kpi {
+    display: flex; flex-direction: column; gap: 2px; min-height: 132px; padding: 16px 18px 15px; margin-bottom: 0;
+  }
+  .kpi h2 { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .kpi .k:last-child { margin-top: auto; border-top: 1px dashed var(--line); padding-top: 8px; }
+  .kpi .metric { font-size: clamp(26px, 2.5vw, 34px); }
   .metric {
     font-size: clamp(26px, 2.5vw, 34px); font-weight: 600; letter-spacing: -1.1px;
     line-height: 1.15; font-variant-numeric: tabular-nums;
@@ -1300,10 +1307,6 @@ HTML = r"""<!DOCTYPE html>
       <div class="card"><h2>内存</h2><div class="metric" id="ov-mem">—<small>%</small></div><div class="bar"><i id="ov-membar"></i></div><div class="k" id="ov-meminfo"></div></div>
       <div class="card"><h2>磁盘</h2><div class="metric" id="ov-disk">—<small>%</small></div><div class="bar"><i id="ov-diskbar"></i></div><div class="k" id="ov-diskinfo"></div></div>
     </div>
-    <div class="card" style="margin-bottom:13px">
-      <h2 style="display:flex;align-items:center;gap:8px">风扇与散热<span class="tag" id="ov-fan-tag">读取中…</span></h2>
-      <div class="fanbox" id="ov-fan"><div class="empty">读取中…</div></div>
-    </div>
     <div class="grid2">
       <div class="card">
         <h2>网络</h2>
@@ -1312,6 +1315,16 @@ HTML = r"""<!DOCTYPE html>
       <div class="card">
         <h2>机器信息</h2>
         <div id="ov-hw"></div>
+      </div>
+    </div>
+    <div class="grid2" style="margin-top:13px">
+      <div class="card kpi">
+        <h2>热点温度</h2>
+        <div id="ov-temp"><div class="empty">读取中…</div></div>
+      </div>
+      <div class="card kpi">
+        <h2 style="display:flex;align-items:center;gap:8px">风扇<span class="tag" id="ov-fan-tag">读取中…</span></h2>
+        <div id="ov-fans"><div class="empty">读取中…</div></div>
       </div>
     </div>
     <div class="card" style="margin-top:13px">
@@ -1747,21 +1760,25 @@ async function loadOverview() {
 
 let OVFAN_TS = 0;
 async function loadOverviewFan() {
-  const box = $("#ov-fan"), tag = $("#ov-fan-tag");
-  if (!box) return;
+  const box = $("#ov-fans"), tbox = $("#ov-temp"), tag = $("#ov-fan-tag");
+  if (!box || !tbox || !tag) return;
   if (Date.now() - OVFAN_TS < 15000) return;
   OVFAN_TS = Date.now();
+  const fail = (cls, label, msg) => {
+    tag.className = cls; tag.textContent = label;
+    const html = '<div class="empty">' + msg + '</div>';
+    box.innerHTML = html;
+    tbox.innerHTML = html;
+  };
   try {
     const d = await api("/api/fan/status");
     if (!d || !d.installed) {
-      tag.className = "tag"; tag.textContent = "fan CLI 未安装";
-      box.innerHTML = '<div class="empty">未检测到 fan CLI，可在「风扇控制」页安装后再查看转速。</div>';
+      fail("tag", "fan CLI 未安装", "未检测到 fan CLI，可在「风扇控制」页安装后再查看转速。");
       return;
     }
     const s = d.status;
     if (!s) {
-      tag.className = "tag bad"; tag.textContent = "读取失败";
-      box.innerHTML = '<div class="empty">' + esc(d.stderr || "SMC 读取失败") + '</div>';
+      fail("tag bad", "读取失败", esc(d.stderr || "SMC 读取失败"));
       return;
     }
     const fans = s.fans || [];
@@ -1770,26 +1787,18 @@ async function loadOverviewFan() {
     tag.textContent = manual ? "手动控制中" : "系统自动";
     const tC = s.hotspotTempC;
     const tColor = tC == null ? "" : (tC >= 85 ? "#D9534F" : tC >= 70 ? "#E9A23B" : "");
-    const items = [`<div class="fanitem">
-      <div class="k">热点温度</div>
-      <div class="rpm"${tColor ? ` style="color:${tColor}"` : ""}>${tC != null ? tC : "—"}<small>°C</small></div>
-      <div class="sub">AppleSMC · ${fans.length ? fans.length + " 个可控风扇" : "无风扇数据"}</div>
-      <div class="sub">${s.macsFanControlRunning ? "Macs Fan Control 运行中（会争抢控制权）" : "Macs Fan Control 未运行"}</div>
-    </div>`];
-    fans.forEach(f => {
+    tbox.innerHTML = `<div class="metric"${tColor ? ` style="color:${tColor}"` : ""}>${tC != null ? tC : "—"}<small>°C</small></div>
+      <div class="k">AppleSMC · ${fans.length ? fans.length + " 个可控风扇" : "无风扇数据"}</div>
+      <div class="k">${s.macsFanControlRunning ? "Macs Fan Control 运行中（会争抢控制权）" : "Macs Fan Control 未运行"}</div>`;
+    box.innerHTML = fans.length ? fans.map(f => {
       const pct = f.maxRpm ? Math.round((f.actualRpm / f.maxRpm) * 100) : 0;
-      items.push(`<div class="fanitem">
-        <div class="k">风扇 ${f.index} · ${(f.mode && f.mode !== "auto") ? "手动 " + esc(f.mode) : "系统自动"}</div>
-        <div class="rpm">${Math.round(f.actualRpm || 0)}<small>RPM</small></div>
+      return `<div class="metric">${Math.round(f.actualRpm || 0)}<small>RPM</small></div>
         <div class="bar"><i class="${pct >= 85 ? "warn" : "ok"}" style="width:${Math.max(2, Math.min(pct, 100))}%"></i></div>
-        <div class="sub">目标 ${Math.round(f.targetRpm || 0)} · 区间 ${Math.round(f.minRpm || 0)}–${Math.round(f.maxRpm || 0)}</div>
-        <div class="sub">占位 ${f.percent != null ? f.percent + "%" : Math.max(0, pct) + "%"}</div>
-      </div>`);
-    });
-    box.innerHTML = items.join("");
+        <div class="k">风扇 ${f.index} · ${(f.mode && f.mode !== "auto") ? "手动 " + esc(f.mode) : "系统自动"}</div>
+        <div class="k">目标 ${Math.round(f.targetRpm || 0)} · 区间 ${Math.round(f.minRpm || 0)}–${Math.round(f.maxRpm || 0)} · 占位 ${f.percent != null ? f.percent + "%" : Math.max(0, pct) + "%"}</div>`;
+    }).join("") : '<div class="empty">无风扇数据</div>';
   } catch (e) {
-    tag.className = "tag bad"; tag.textContent = "读取失败";
-    box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    fail("tag bad", "读取失败", esc(e.message));
   }
 }
 
