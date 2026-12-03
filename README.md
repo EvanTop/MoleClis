@@ -77,6 +77,19 @@ mo --version      # 应输出 Mole version 1.62.0
 - `mo update` 会从 GitHub 拉取官方新版本并覆盖本地 CLI，改造过的自定位逻辑会被官方脚本替换。
 - 本仓库包含约 8MB 的 Go 二进制；后续版本更新建议以 Release 附件形式分发，避免 git 历史膨胀。
 
+## 上游同步
+
+Mole 与 fan-cli 均在 EvanTop 下保留了跟随上游的 fork，并由 GitHub Actions 每日自动同步，用于在上游继续迭代（新增子命令、修复缺陷、补齐参数）时能及时拿到变更：
+
+| 上游 | Fork | 同步 workflow | 执行时间（北京时间） |
+| --- | --- | --- | --- |
+| [tw93/Mole](https://github.com/tw93/Mole) | [EvanTop/Mole](https://github.com/EvanTop/Mole) | `sync-upstream.yml` | 每日 02:00 |
+| [iyowei/clis](https://github.com/iyowei/clis) | [EvanTop/clis](https://github.com/EvanTop/clis) | `sync-upstream.yml` | 每日 02:10 |
+
+同步方式为 `git merge upstream/main`：无本地改动时快进，有改动时生成合并提交；一旦与上游冲突，任务会中止并给出告警，不会覆盖任何代码。也可在 Actions 页面手动 Run workflow 立即拉取。
+
+同时，fork 完整保留了上游历史，即使原仓库被删除或归档，源码与提交记录仍可从 fork 取回，GPL-3.0 的源码提供义务因此持续可满足。
+
 ## 致谢
 
 - [tw93/Mole](https://github.com/tw93/Mole) — Mole CLI 本体（GPL-3.0）
