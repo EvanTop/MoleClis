@@ -2,6 +2,7 @@
 
 <img width="1920" height="1280" alt="moleclis" src="https://github.com/user-attachments/assets/c18c8b7e-80c3-4603-9dba-e8fa0996f929" />
 
+---
 
 **Mole CLI + 本地 Web 面板 · macOS 离线安装包（免 Homebrew）**
 
