@@ -1,4 +1,4 @@
-# MoleFan
+# MoleClis
 
 **Mole CLI + 本地 Web 面板 · macOS 离线安装包（免 Homebrew）**
 
@@ -23,8 +23,8 @@
 ## 快速开始
 
 ```bash
-git clone https://github.com/EvanTop/MoleFan.git
-cd MoleFan
+git clone https://github.com/EvanTop/MoleClis.git
+cd MoleClis
 chmod +x install.sh && ./install.sh
 # 按提示把 ~/.local/bin 加入 PATH，然后
 source ~/.zshrc

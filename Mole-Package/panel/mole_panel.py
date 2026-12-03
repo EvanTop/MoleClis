@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Mole 面板 — 基于 Mole CLI (mo) 的本地可视化操作面板
+MoleClis 面板 — 基于 Mole CLI (mo) 的本地可视化操作面板
 单文件、零第三方依赖，仅监听 127.0.0.1。
 
 用法:
@@ -25,7 +25,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-APP_TITLE = "Mole 面板"
+APP_TITLE = "MoleClis 面板"
 HOME = os.path.expanduser("~")
 STATE_DIR = os.path.join(HOME, "Library", "Application Support", "MolePanel")
 SESSION_FILE = os.path.join(STATE_DIR, "session.json")
@@ -804,7 +804,7 @@ HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mole 面板</title>
+<title>MoleClis 面板</title>
 <style>
   /* ================= EvanMarvis 设计系统 ================= */
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1153,7 +1153,7 @@ HTML = r"""<!DOCTYPE html>
 <aside>
   <div class="brand">
     <div class="mark">M</div>
-    <div class="txt"><b>Mole 面板</b><small id="brand-sub">本地 CLI 控制台</small></div>
+    <div class="txt"><b>MoleClis 面板</b><small id="brand-sub">本地 CLI 控制台</small></div>
   </div>
   <nav>
     <button data-view="overview" class="on">总览</button>
@@ -2117,7 +2117,7 @@ $("#btn-mole-update").onclick = async (e) => {
 
 $("#quit").onclick = async (e) => {
   e.preventDefault();
-  if (!confirm("退出 Mole 面板？正在运行的任务会被中断。")) return;
+  if (!confirm("退出 MoleClis 面板？正在运行的任务会被中断。")) return;
   try { await api("/api/shutdown", {method: "POST", body: {}}); } catch (err) {}
   document.body.innerHTML = '<div style="margin:auto;color:#6e6e73">面板已退出，可关闭此窗口。</div>';
 };
