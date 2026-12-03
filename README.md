@@ -19,6 +19,8 @@
 | **零依赖安装** | 不需要 Homebrew、不需要编译；解压后运行 `install.sh` 即完成安装 |
 | **完整 CLI** | `mo clean` / `status` / `analyze` / `optimize` / `purge` / `slim` / `uninstall` / `installer` / `history` / `touchid` / `completion` |
 | **本地 Web 面板** | 单文件 Python（标准库），仅监听 `127.0.0.1`，随机 token 鉴权 |
+| **Mac 应用自动安装** | 首次打开面板地址即自动把 `MoleClis.app` 装进「应用程序」（图标由 `logo.svg` 生成 icns），之后像普通 App 一样点开即可 |
+| **端口可视化设置** | 面板「其他工具 → 面板端口」可随时修改端口并热切换；启动时端口被占用会弹窗让你选择新端口 |
 | **磁盘分析** | 可视化大文件/目录占用，支持跳转文件位置 |
 | **风扇控制** | 状态读取、转速预设、守护进程管理，写操作经 Terminal 二次确认 |
 | **安全边界** | 危险动作不代执行，一律打开 Terminal 预填命令由用户回车确认 |
@@ -40,7 +42,9 @@ mo --version      # 应输出 Mole version 1.62.0
 ```bash
 ./start-panel.sh
 # 浏览器打开 http://127.0.0.1:8791
-# 端口被占用时可换端口：MOLE_PANEL_PORT=8792 ./start-panel.sh
+#   首次打开该地址会自动在「应用程序」里装好 MoleClis.app（Dock / 启动台可直接点开）
+# 端口被占用时会弹窗让你选一个新端口
+# 换端口：面板「其他工具 → 面板端口」，或临时 MOLE_PANEL_PORT=8792 ./start-panel.sh
 ```
 
 安装后的落位：
@@ -50,12 +54,16 @@ mo --version      # 应输出 Mole version 1.62.0
 | 主程序与子命令 | `~/.config/mole/bin/` |
 | 工具库 | `~/.config/mole/lib/` |
 | `mo` 别名 | `~/.local/bin/mo` |
+| Mac 应用（面板自动生成） | `~/Applications/MoleClis.app` |
+| 面板设置（端口等） | `~/Library/Application Support/MolePanel/settings.json` |
+| 面板运行状态与日志 | `~/Library/Application Support/MolePanel/session.json`、`panel.log` |
 
 ## 目录结构
 
 ```
 ├── install.sh              # 一键安装（整目录安装 bin/ 与 lib/，可重复执行就地升级）
-├── start-panel.sh          # 启动 Web 面板（端口占用检测 + 启动探活）
+├── start-panel.sh          # 启动 Web 面板（后台脱离终端 + 端口占用处理 + 启动探活）
+├── logo.svg                # 项目 logo（面板顶部与 App 图标共用）
 ├── LICENSE                 # GPL-3.0（继承自 Mole）
 └── Mole-Package/
     ├── bin/
@@ -66,6 +74,7 @@ mo --version      # 应输出 Mole version 1.62.0
     ├── lib/                # core / clean / manage / optimize / ui / check / uninstall
     └── panel/
         ├── mole_panel.py   # Web 面板单文件本体
+        ├── logo.svg        # 面板 logo（App 图标由它生成）
         └── mo              # 面板侧 mo 别名（运行时定位）
 ```
 
@@ -78,6 +87,8 @@ mo --version      # 应输出 Mole version 1.62.0
 ## 已知约束
 
 - 面板固定监听回环地址，不对外暴露；token 每次启动重新生成，由服务端注入首页。
+- 面板自动生成的 `MoleClis.app` 优先写入 `~/Applications`；该目录不可写时回退到 `/Applications`（可能需要管理员授权）。App 内记录的是生成时的 `mole_panel.py` 路径，移动安装目录后重新打开面板会自动重装。
+- 改端口只改本机设置，不动任何系统服务；端口范围限制在 1024–65535。
 - `mo update` 会从 GitHub 拉取官方新版本并覆盖本地 CLI，改造过的自定位逻辑会被官方脚本替换。
 - 本仓库包含约 8MB 的 Go 二进制；后续版本更新建议以 Release 附件形式分发，避免 git 历史膨胀。
 

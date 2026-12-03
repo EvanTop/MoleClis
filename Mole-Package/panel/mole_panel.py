@@ -8,6 +8,15 @@ MoleClis 面板 — 基于 Mole CLI (mo) 的本地可视化操作面板
     python3 mole_panel.py                # 启动并自动打开独立窗口
     python3 mole_panel.py --no-open      # 只启动服务，不打开浏览器
     python3 mole_panel.py --port 8899    # 指定端口
+
+端口：
+    优先级 --port > ~/Library/Application Support/MolePanel/settings.json > 8791。
+    交互式启动时若端口被占用，会弹窗让用户自行选择端口；面板内「其他工具 → 面板端口」
+    也可以随时切换，切换后自动重启到新端口。
+
+桌面应用：
+    浏览器打开首页时，若尚未安装，会自动把面板装成 macOS 应用
+    （~/Applications/MoleClis.app，图标取 logo.svg），之后可从启动台直接打开。
 """
 
 import json
@@ -23,14 +32,24 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
 APP_TITLE = "MoleClis 面板"
 HOME = os.path.expanduser("~")
 STATE_DIR = os.path.join(HOME, "Library", "Application Support", "MolePanel")
 SESSION_FILE = os.path.join(STATE_DIR, "session.json")
-DEFAULT_PORT = 8788
+SETTINGS_FILE = os.path.join(STATE_DIR, "settings.json")
+DEFAULT_PORT = 8791
+PORT_MIN = 1024
+PORT_MAX = 65535
 MAX_OUTPUT_LINES = 3000
+
+# 桌面应用（.app）相关
+APP_BUNDLE_NAME = "MoleClis.app"
+APP_BUNDLE_ID = "com.evantop.moleclis"
+APP_DIRS = [os.path.join(HOME, "Applications"), "/Applications"]
+APP_STATE = {"state": "idle", "message": "", "path": "", "icon": False}
+APP_LOCK = threading.Lock()
 
 ANSI_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
 
@@ -632,6 +651,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/", "/mole", "/index.html"):
             # 服务只绑回环地址，首页免 token：访问 127.0.0.1:8791 即可，token 由服务端注入页面。
+            # 首次被访问时顺手把面板装进应用程序（后台线程，不阻塞页面）。
+            auto_install_app()
             self._send(200, HTML.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
             return
         if path == "/favicon.ico":
@@ -663,6 +684,12 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path == "/api/app/status":
+                self._json(app_status())
+                return
+            if path == "/api/port":
+                self._json(port_status(self.server.server_address[1]))
+                return
             if path == "/api/meta":
                 q = parse_qs(urlparse(self.path).query)
                 self._json(get_meta((q.get("refresh") or ["0"])[0] == "1"))
@@ -800,28 +827,37 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "cmd": cmd})
                 return
 
+            if path == "/api/app/install":
+                auto_install_app(force=bool(body.get("force")))
+                self._json(app_status())
+                return
+
+            if path == "/api/port":
+                want = body.get("port")
+                try:
+                    want = int(want)
+                except Exception:
+                    self._error("端口必须是数字", 400)
+                    return
+                if not valid_port(want):
+                    self._error("端口范围需在 %d-%d 之间" % (PORT_MIN, PORT_MAX), 400)
+                    return
+                cur = self.server.server_address[1]
+                if want == cur:
+                    self._json({"ok": True, "port": cur, "changed": False})
+                    return
+                if port_in_use(want):
+                    self._error("端口 %d 已被其他程序占用，请换一个" % want, 409)
+                    return
+                save_settings({"port": want})
+                spawn_restart(want)
+                self._json({"ok": True, "port": want, "changed": True})
+                threading.Timer(0.3, lambda: os._exit(0)).start()
+                return
+
             if path == "/api/restart":
                 port = self.server.server_address[1]
-                script = os.path.abspath(__file__)
-                try:
-                    os.makedirs(STATE_DIR, exist_ok=True)
-                except Exception:
-                    pass
-                logf = os.path.join(STATE_DIR, "panel.log")
-                inner = "sleep 1; cd %s && exec %s %s --no-open --port %d >> %s 2>&1" % (
-                    shlex.quote(os.path.dirname(script) or HOME),
-                    shlex.quote(sys.executable),
-                    shlex.quote(script),
-                    port,
-                    shlex.quote(logf),
-                )
-                subprocess.Popen(
-                    ["/bin/sh", "-c", inner],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+                spawn_restart(port)
                 self._json({"ok": True, "port": port})
                 threading.Timer(0.3, lambda: os._exit(0)).start()
                 return
@@ -1512,6 +1548,23 @@ HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="card">
+      <h2>面板端口</h2>
+      <div class="toolbar" style="margin:0">
+        <span>当前端口 <b id="port-now">—</b></span>
+        <input type="text" id="port-input" inputmode="numeric" placeholder="8791" style="width:120px">
+        <button class="act" id="port-save">切换端口</button>
+      </div>
+      <div class="lede" style="margin:10px 0 0" id="port-hint">端口保存在本机配置（~/Library/Application Support/MolePanel/settings.json），下次启动自动沿用。切换后面板会重启一次并自动跳到新地址。</div>
+    </div>
+    <div class="card">
+      <h2>桌面应用</h2>
+      <div class="toolbar" style="margin:0">
+        <span>状态 <b id="app-state">检查中…</b></span>
+        <button class="act" id="app-install">安装 / 重新安装到应用程序</button>
+      </div>
+      <div class="lede" style="margin:10px 0 0" id="app-path">首次打开面板会自动安装为 macOS 应用（~/Applications/MoleClis.app，图标取 logo.svg），之后可从启动台直接打开。</div>
+    </div>
+    <div class="card">
       <h2>命令速查</h2>
       <div id="tools-cmds"></div>
     </div>
@@ -1565,6 +1618,7 @@ function go(name) {
   });
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === name));
   if (name === "fan") { loadFanInfo(); loadFanStatus(); }
+  if (name === "tools") { loadPortInfo(); loadAppInfo(true); }
   if (name === "history") loadHistory();
   if (name === "uninstall") loadApps();
   if (name === "disk" && !$("#disk-path").value) { $("#disk-path").value = HOME; analyzeDisk(HOME); }
@@ -2135,6 +2189,8 @@ let META = {};
     $("#disk-path").value = HOME;
   } catch (e) {}
   loadOverview();
+  loadPortInfo();
+  ensureAppInstalled();
   const h = (location.hash || "").replace("#", "");
   if (h && VIEWS.indexOf(h) >= 0) go(h);
   setInterval(() => { if ($("#v-overview").classList.contains("on")) loadOverview(); }, 5000);
@@ -2188,6 +2244,155 @@ $("#quit").onclick = async (e) => {
   try { await api("/api/shutdown", {method: "POST", body: {}}); } catch (err) {}
   document.body.innerHTML = '<div style="margin:auto;color:#6e6e73">面板已退出，可关闭此窗口。</div>';
 };
+
+/* ---------------- 轻提示 ---------------- */
+function toast(msg, ms) {
+  let el = document.getElementById("mc-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "mc-toast";
+    el.style.cssText = "position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1B2211;color:#f2f3ef;border:1px solid #3A4230;border-radius:10px;padding:10px 16px;font-size:13px;line-height:1.5;max-width:72vw;z-index:600;box-shadow:0 10px 28px rgba(0,0,0,.32);opacity:0;transition:opacity .2s";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = "1";
+  clearTimeout(el._hide);
+  el._hide = setTimeout(() => { el.style.opacity = "0"; }, ms || 3600);
+}
+
+/* ---------------- 面板端口 ---------------- */
+const PORTINFO = {cur: 0};
+
+async function loadPortInfo() {
+  try {
+    const r = await api("/api/port");
+    PORTINFO.cur = r.current;
+    const now = $("#port-now");
+    if (now) now.textContent = r.current;
+    const box = $("#port-input");
+    if (box && !box.value.trim()) box.value = r.current;
+    const hint = $("#port-hint");
+    if (hint) hint.textContent = "当前 " + r.current + " · 默认 " + r.default + " · 可选范围 " + r.min + "-" + r.max + "。端口保存在 ~/Library/Application Support/MolePanel/settings.json，下次启动自动沿用；切换后面板会重启一次并自动跳到新地址。";
+  } catch (e) {}
+}
+
+function probePort(port) {
+  return fetch("http://127.0.0.1:" + port + "/api/ping", {mode: "no-cors", cache: "no-store"})
+    .then(() => true).catch(() => false);
+}
+
+$("#port-save").onclick = async () => {
+  const raw = ($("#port-input").value || "").trim();
+  const p = parseInt(raw, 10);
+  if (!p || p < 1024 || p > 65535) { toast("端口需在 1024-65535 之间"); return; }
+  if (p === PORTINFO.cur) { toast("这已经是当前端口"); return; }
+  if (!confirm("把面板端口切换为 " + p + " 并重启一次？正在运行的任务会被中断。")) return;
+  const btn = $("#port-save");
+  btn.disabled = true;
+  try {
+    await api("/api/port", {method: "POST", body: {port: p}});
+  } catch (e) {
+    btn.disabled = false;
+    toast("切换失败：" + e.message);
+    return;
+  }
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:rgba(18,20,16,.72);color:#f2f3ef;font-size:14px;letter-spacing:.2px";
+  box.textContent = "面板重启中，正在切换到端口 " + p + " …";
+  document.body.appendChild(box);
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries += 1;
+    if (await probePort(p)) {
+      clearInterval(timer);
+      location.replace("http://127.0.0.1:" + p + "/#tools");
+      return;
+    }
+    if (tries > 60) {
+      clearInterval(timer);
+      box.textContent = "切换超时，请手动打开 http://127.0.0.1:" + p + "/";
+    }
+  }, 500);
+};
+
+/* ---------------- 桌面应用 ---------------- */
+function applyAppStatus(r) {
+  if (!r) return;
+  const st = $("#app-state"), info = $("#app-path");
+  if (r.installed) {
+    if (st) st.textContent = "已安装";
+    if (info) info.textContent = "位置：" + r.path + "（可在启动台或聚焦搜索「MoleClis」打开）";
+  } else if (r.state === "running") {
+    if (st) st.textContent = "安装中…";
+  } else if (r.state === "failed") {
+    if (st) st.textContent = "安装失败";
+    if (info) info.textContent = r.message || "安装失败，可点右侧按钮重试。";
+  } else {
+    if (st) st.textContent = "未安装";
+  }
+}
+
+async function loadAppInfo(render) {
+  try {
+    const r = await api("/api/app/status");
+    if (render !== false) applyAppStatus(r);
+    return r;
+  } catch (e) { return null; }
+}
+
+async function ensureAppInstalled() {
+  const r = await loadAppInfo(true);
+  if (!r || r.installed) return;
+  try { await api("/api/app/install", {method: "POST", body: {}}); } catch (e) {}
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries += 1;
+    const s = await loadAppInfo(true);
+    if (!s) return;
+    if (s.installed) {
+      clearInterval(timer);
+      toast("MoleClis 已安装到应用程序，可从启动台直接打开。");
+      return;
+    }
+    if (s.state === "failed") {
+      clearInterval(timer);
+      toast("安装到应用程序失败：" + (s.message || "未知原因"));
+      return;
+    }
+    if (tries > 60) clearInterval(timer);
+  }, 1000);
+  toast("正在把面板安装到应用程序（~/Applications/MoleClis.app）…");
+}
+
+$("#app-install").onclick = async () => {
+  const btn = $("#app-install");
+  btn.disabled = true;
+  try {
+    await api("/api/app/install", {method: "POST", body: {force: true}});
+  } catch (e) {
+    btn.disabled = false;
+    toast("安装失败：" + e.message);
+    return;
+  }
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries += 1;
+    const s = await loadAppInfo(true);
+    if (!s) return;
+    if (s.installed && s.state !== "running") {
+      clearInterval(timer);
+      btn.disabled = false;
+      toast("已安装到应用程序：" + s.path);
+    } else if (s.state === "failed") {
+      clearInterval(timer);
+      btn.disabled = false;
+      toast("安装失败：" + (s.message || "未知原因"));
+    } else if (tries > 90) {
+      clearInterval(timer);
+      btn.disabled = false;
+    }
+  }, 1000);
+};
 </script>
 </body>
 </html>
@@ -2207,6 +2412,339 @@ def port_in_use(port):
         return True
     finally:
         s.close()
+
+
+# ---------------------------------------------------------------- 设置与端口
+
+def valid_port(p):
+    try:
+        p = int(p)
+    except Exception:
+        return False
+    return PORT_MIN <= p <= PORT_MAX
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_FILE, "r") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_settings(patch):
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        data = load_settings()
+        data.update(patch or {})
+        with open(SETTINGS_FILE, "w") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        try:
+            os.chmod(SETTINGS_FILE, 0o600)
+        except Exception:
+            pass
+        return data
+    except Exception:
+        return None
+
+
+def configured_port():
+    p = load_settings().get("port")
+    return int(p) if valid_port(p) else DEFAULT_PORT
+
+
+def port_status(current):
+    return {
+        "current": current,
+        "configured": configured_port(),
+        "default": DEFAULT_PORT,
+        "min": PORT_MIN,
+        "max": PORT_MAX,
+    }
+
+
+def spawn_restart(port):
+    """脱离当前会话重启面板，可指定新端口。"""
+    script = os.path.abspath(__file__)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+    except Exception:
+        pass
+    logf = os.path.join(STATE_DIR, "panel.log")
+    inner = "sleep 1; cd %s && exec %s %s --no-open --port %d >> %s 2>&1" % (
+        shlex.quote(os.path.dirname(script) or HOME),
+        shlex.quote(sys.executable),
+        shlex.quote(script),
+        int(port),
+        shlex.quote(logf),
+    )
+    subprocess.Popen(
+        ["/bin/sh", "-c", inner],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def ask_port_dialog(busy_port):
+    """端口被占用时弹原生对话框，让用户自己填一个端口。取消返回 None。"""
+    for _ in range(3):
+        msg = "端口 %d 已被占用。\\n请输入要使用的端口（%d-%d）：" % (busy_port, PORT_MIN, PORT_MAX)
+        script = (
+            'display dialog "%s" default answer "%d" with title "MoleClis 面板" '
+            'buttons {"退出", "使用此端口"} default button "使用此端口" with icon note'
+        ) % (msg, DEFAULT_PORT)
+        try:
+            out = subprocess.run(
+                ["osascript", "-e", script],
+                capture_output=True, text=True, timeout=300,
+            )
+        except Exception:
+            return None
+        if out.returncode != 0:
+            return None
+        raw = out.stdout or ""
+        val = raw.split("text returned:", 1)[1] if "text returned:" in raw else ""
+        val = re.sub(r"\D", "", val)
+        if not val:
+            continue
+        p = int(val)
+        if not valid_port(p) or p == busy_port or port_in_use(p):
+            busy_port = p if valid_port(p) else busy_port
+            continue
+        return p
+    return None
+
+
+# ---------------------------------------------------------------- 装成 macOS 应用
+
+def find_logo():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "logo.svg"),
+                 os.path.join(os.path.dirname(here), "logo.svg")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def app_bundle_paths():
+    return [os.path.join(base, APP_BUNDLE_NAME) for base in APP_DIRS]
+
+
+def app_installed_path():
+    for bundle in app_bundle_paths():
+        if os.path.isfile(os.path.join(bundle, "Contents", "MacOS", "MoleClis")):
+            return bundle
+    return ""
+
+
+def make_icns(logo_path, out_icns):
+    """logo.svg → 多尺寸 png → AppIcon.icns。失败返回 False，不影响主流程。"""
+    chrome = chrome_binary()
+    sips = "/usr/bin/sips"
+    iconutil = "/usr/bin/iconutil"
+    if not os.path.isfile(sips) or not os.path.isfile(iconutil):
+        return False
+    work = os.path.join(STATE_DIR, "appicon")
+    try:
+        shutil.rmtree(work, ignore_errors=True)
+        iconset = os.path.join(work, "AppIcon.iconset")
+        os.makedirs(iconset, exist_ok=True)
+        html = os.path.join(work, "logo.html")
+        with open(html, "w") as f:
+            f.write(
+                '<!DOCTYPE html><html><head><meta charset="utf-8">'
+                '<style>html,body{margin:0;padding:0;background:transparent}'
+                'img{width:1024px;height:1024px;display:block}</style></head>'
+                '<body><img src="file://%s"></body></html>' % quote(logo_path)
+            )
+        png = os.path.join(work, "logo1024.png")
+        ok = False
+        if chrome:
+            subprocess.run(
+                [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                 "--no-first-run", "--no-default-browser-check",
+                 "--user-data-dir=" + os.path.join(work, "chrome-profile"),
+                 "--default-background-color=00000000",
+                 "--force-device-scale-factor=1", "--window-size=1024,1024",
+                 "--screenshot=" + png, "file://" + quote(html)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+            )
+            ok = os.path.isfile(png) and os.path.getsize(png) > 1024
+        if not ok:
+            # 没有 Chrome 时用系统快速预览兜底渲染
+            try:
+                subprocess.run(
+                    ["/usr/bin/qlmanage", "-t", "-s", "1024", "-o", work, logo_path],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25,
+                )
+            except Exception:
+                pass
+            cand = os.path.join(work, os.path.basename(logo_path) + ".png")
+            if os.path.isfile(cand) and os.path.getsize(cand) > 1024:
+                shutil.copy2(cand, png)
+                ok = True
+        if not ok:
+            return False
+        specs = [
+            (16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
+            (32, "icon_32x32.png"), (64, "icon_32x32@2x.png"),
+            (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
+            (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
+            (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png"),
+        ]
+        for size, name in specs:
+            subprocess.run(
+                [sips, "-z", str(size), str(size), png, "--out", os.path.join(iconset, name)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+            )
+        subprocess.run(
+            [iconutil, "-c", "icns", iconset, "-o", out_icns],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+        )
+        return os.path.isfile(out_icns) and os.path.getsize(out_icns) > 1024
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(os.path.join(work, "chrome-profile"), ignore_errors=True)
+
+
+INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>MoleClis</string>
+    <key>CFBundleDisplayName</key><string>MoleClis 面板</string>
+    <key>CFBundleIdentifier</key><string>%(bundle_id)s</string>
+    <key>CFBundleVersion</key><string>%(version)s</string>
+    <key>CFBundleShortVersionString</key><string>%(version)s</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleExecutable</key><string>MoleClis</string>
+    %(icon_key)s<key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+</dict>
+</plist>
+"""
+
+LAUNCHER = """#!/bin/sh
+# MoleClis 面板启动器 —— 由面板自动生成，请勿手改。
+PY="%(py)s"
+SCRIPT="%(script)s"
+LOG="$HOME/Library/Application Support/MolePanel/panel.log"
+mkdir -p "$(dirname "$LOG")"
+if [ ! -f "$SCRIPT" ]; then
+    osascript -e 'display dialog "找不到 mole_panel.py，请重新运行安装脚本。" buttons {"好"} with title "MoleClis 面板"' >/dev/null 2>&1
+    exit 1
+fi
+if [ ! -x "$PY" ]; then
+    for c in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+        if [ -x "$c" ]; then PY="$c"; break; fi
+    done
+fi
+if [ ! -x "$PY" ]; then PY="$(command -v python3 2>/dev/null)"; fi
+if [ ! -x "$PY" ]; then
+    osascript -e 'display dialog "未找到 python3，请先安装 Xcode 命令行工具（xcode-select --install）后重试。" buttons {"好"} with title "MoleClis 面板"' >/dev/null 2>&1
+    exit 1
+fi
+cd "$(dirname "$SCRIPT")" || exit 1
+exec "$PY" "$SCRIPT" >> "$LOG" 2>&1
+"""
+
+
+def install_mac_app(force=False):
+    """把面板装成 ~/Applications/MoleClis.app，图标取 logo.svg。"""
+    script = os.path.abspath(__file__)
+    logo = find_logo()
+    last_err = ""
+    for base in APP_DIRS:
+        try:
+            os.makedirs(base, exist_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)
+            continue
+        bundle = os.path.join(base, APP_BUNDLE_NAME)
+        marker = os.path.join(bundle, "Contents", "Resources", "source.txt")
+        if os.path.isdir(bundle) and not force:
+            try:
+                with open(marker, "r") as f:
+                    same_src = f.read().strip() == script
+            except Exception:
+                same_src = False
+            if same_src and os.path.isfile(os.path.join(bundle, "Contents", "MacOS", "MoleClis")):
+                return {"installed": True, "path": bundle, "already": True,
+                        "icon": os.path.isfile(os.path.join(bundle, "Contents", "Resources", "AppIcon.icns"))}
+        try:
+            if os.path.isdir(bundle):
+                shutil.rmtree(bundle, ignore_errors=True)
+            macos = os.path.join(bundle, "Contents", "MacOS")
+            res = os.path.join(bundle, "Contents", "Resources")
+            os.makedirs(macos, exist_ok=True)
+            os.makedirs(res, exist_ok=True)
+
+            icon_ok = False
+            if logo:
+                shutil.copy2(logo, os.path.join(res, "logo.svg"))
+                icon_ok = make_icns(logo, os.path.join(res, "AppIcon.icns"))
+            icon_key = "<key>CFBundleIconFile</key><string>AppIcon</string>\n    " if icon_ok else ""
+            version = (get_meta(False).get("version") or "1.0").replace(" ", "") or "1.0"
+            with open(os.path.join(bundle, "Contents", "Info.plist"), "w") as f:
+                f.write(INFO_PLIST % {"bundle_id": APP_BUNDLE_ID, "version": version, "icon_key": icon_key})
+            launcher = os.path.join(macos, "MoleClis")
+            with open(launcher, "w") as f:
+                f.write(LAUNCHER % {"py": sys.executable or "/usr/bin/python3", "script": script})
+            os.chmod(launcher, 0o755)
+            with open(marker, "w") as f:
+                f.write(script)
+            return {"installed": True, "path": bundle, "already": False, "icon": icon_ok}
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)
+            continue
+    return {"installed": False, "error": last_err or "无可写入的应用程序目录"}
+
+
+def _install_worker(force):
+    try:
+        res = install_mac_app(force=force)
+    except Exception as exc:  # noqa: BLE001
+        res = {"installed": False, "error": str(exc)}
+    with APP_LOCK:
+        if res.get("installed"):
+            APP_STATE.update({
+                "state": "done",
+                "message": ("已安装到应用程序：" if not res.get("already") else "已在应用程序中：") + res.get("path", ""),
+                "path": res.get("path", ""),
+                "icon": bool(res.get("icon")),
+            })
+        else:
+            APP_STATE.update({"state": "failed", "message": res.get("error") or "安装失败"})
+
+
+def auto_install_app(force=False):
+    """后台把面板装进应用程序；已装好则直接返回。"""
+    with APP_LOCK:
+        if not force and APP_STATE["state"] in ("running", "done"):
+            return dict(APP_STATE)
+        APP_STATE.update({"state": "running", "message": "正在安装到应用程序…"})
+    threading.Thread(target=_install_worker, args=(force,), daemon=True).start()
+    return dict(APP_STATE)
+
+
+def app_status():
+    with APP_LOCK:
+        st = dict(APP_STATE)
+    path = app_installed_path()
+    icns = os.path.join(path, "Contents", "Resources", "AppIcon.icns") if path else ""
+    return {
+        "installed": bool(path),
+        "path": path or st.get("path") or "",
+        "state": st.get("state") or "idle",
+        "message": st.get("message") or "",
+        "icon": bool(icns and os.path.isfile(icns)),
+        "bundle_id": APP_BUNDLE_ID,
+    }
 
 
 def chrome_binary():
@@ -2239,7 +2777,7 @@ def open_window(url):
 
 def main():
     args = sys.argv[1:]
-    port = DEFAULT_PORT
+    port = configured_port()
     auto_open = "--no-open" not in args
     if "--port" in args:
         try:
@@ -2263,15 +2801,27 @@ def main():
             with open(SESSION_FILE, "r") as f:
                 st = json.load(f)
             if st.get("port") == port:
-                open_window("http://127.0.0.1:%d" % port)
-                print("面板已在运行，已重新打开窗口。")
+                if auto_open:
+                    open_window("http://127.0.0.1:%d" % port)
+                print("面板已在运行：http://127.0.0.1:%d" % port)
                 return
         except Exception:
             pass
-        for p in range(port + 1, port + 20):
-            if not port_in_use(p):
-                port = p
-                break
+        if auto_open:
+            # 交互式启动遇到端口占用：弹窗让用户自己选端口
+            chosen = ask_port_dialog(port)
+            if not chosen:
+                print("端口 %d 已被占用，未选择新端口，已退出。" % port, file=sys.stderr)
+                sys.exit(1)
+            port = chosen
+            save_settings({"port": port})
+            print("已切换到端口 %d" % port)
+        else:
+            # 后台重启：不弹窗，自动顺延
+            for p in range(port + 1, port + 20):
+                if not port_in_use(p):
+                    port = p
+                    break
 
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = "http://127.0.0.1:%d" % port

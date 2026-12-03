@@ -73,6 +73,9 @@ if "$MO_BIN/mole" --version > /dev/null 2>&1; then
     else
         printf '! mo 别名运行异常，可直接使用 %s/mole。\n' "$MO_BIN" >&2
     fi
+    printf '\n下一步：启动 Web 面板\n\n    ./start-panel.sh\n\n'
+    printf '浏览器打开 http://127.0.0.1:8791 即可；首次打开会自动把 MoleClis.app 装进「应用程序」，\n'
+    printf '之后从 Dock / 启动台直接点开即可，无需再开终端。\n'
 else
     printf '\n✗ mole 安装后无法运行，请把上面的报错反馈给维护者。\n' >&2
     exit 1
