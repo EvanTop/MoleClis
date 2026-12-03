@@ -1,4 +1,4 @@
-<img src="MC.svg" width="64" alt="MoleClis">
+<img src="logo.svg" width="64" alt="MoleClis">
 
 # MoleClis
 
