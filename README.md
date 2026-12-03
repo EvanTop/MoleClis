@@ -1,6 +1,8 @@
-<img src="logo.svg" width="64" alt="MoleClis">
 
-# MoleClis
+
+<img width="1920" height="1280" alt="moleclis" src="https://github.com/user-attachments/assets/c18c8b7e-80c3-4603-9dba-e8fa0996f929" />
+
+<img src="logo.svg" width="64" alt="MoleClis">
 
 **Mole CLI + 本地 Web 面板 · macOS 离线安装包（免 Homebrew）**
 
