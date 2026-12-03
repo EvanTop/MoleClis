@@ -119,3 +119,9 @@ Mole 与 fan-cli 均在 EvanTop 下保留了跟随上游的 fork，并由 GitHub
 ---
 
 > 仅供个人在自己拥有的设备上使用。清理与卸载操作涉及文件删除，请务必先用 `mo clean --dry-run` 预览范围。
+
+---
+
+<img width="1376" height="937" alt="image" src="https://github.com/user-attachments/assets/29cf76cf-9ead-410a-bbcb-ab09b9de824f" />
+
+- 可以设置端口；也可以直接安装应用图标，这样就不用打开浏览器再输入地址了。
