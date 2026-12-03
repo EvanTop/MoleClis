@@ -1,3 +1,5 @@
+<img src="MC.svg" width="64" alt="MoleClis">
+
 # MoleClis
 
 **Mole CLI + 本地 Web 面板 · macOS 离线安装包（免 Homebrew）**

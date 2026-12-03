@@ -780,6 +780,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "cmd": cmd})
                 return
 
+            if path == "/api/restart":
+                port = self.server.server_address[1]
+                script = os.path.abspath(__file__)
+                try:
+                    os.makedirs(STATE_DIR, exist_ok=True)
+                except Exception:
+                    pass
+                logf = os.path.join(STATE_DIR, "panel.log")
+                inner = "sleep 1; cd %s && exec %s %s --no-open --port %d >> %s 2>&1" % (
+                    shlex.quote(os.path.dirname(script) or HOME),
+                    shlex.quote(sys.executable),
+                    shlex.quote(script),
+                    port,
+                    shlex.quote(logf),
+                )
+                subprocess.Popen(
+                    ["/bin/sh", "-c", inner],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                self._json({"ok": True, "port": port})
+                threading.Timer(0.3, lambda: os._exit(0)).start()
+                return
+
             if path == "/api/shutdown":
                 self._json({"ok": True})
                 threading.Timer(0.4, lambda: os._exit(0)).start()
@@ -867,10 +893,11 @@ HTML = r"""<!DOCTYPE html>
   }
   .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
   .brand .mark {
-    width: 30px; height: 30px; border-radius: 10px; background: var(--lime); color: var(--on-lime);
+    width: 30px; height: 30px; border-radius: 10px; background: var(--lime);
     display: flex; align-items: center; justify-content: center;
-    font-size: 15px; font-weight: 700; letter-spacing: -.5px; flex: 0 0 30px;
+    overflow: hidden; flex: 0 0 30px;
   }
+  .brand .mark svg { width: 100%; height: 100%; display: block; }
   .brand .txt { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
   .brand .txt b { font-size: 14px; font-weight: 600; letter-spacing: -.1px; }
   .brand small { font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
@@ -1152,7 +1179,7 @@ HTML = r"""<!DOCTYPE html>
 </script>
 <aside>
   <div class="brand">
-    <div class="mark">M</div>
+    <div class="mark"><svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MoleClis"><rect width="512" height="512" fill="#C8F136" rx="60" ry="60"/><text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" font-family="Impact" font-weight="normal" fill="#000000" font-size="377.801998336" dy="0">MC</text></svg></div>
     <div class="txt"><b>MoleClis 面板</b><small id="brand-sub">本地 CLI 控制台</small></div>
   </div>
   <nav>
@@ -1185,9 +1212,11 @@ HTML = r"""<!DOCTYPE html>
   <div class="foot">
     <div id="ver">版本读取中…</div>
     <div style="margin-top:6px;display:flex;gap:8px;align-items:center">
-      <a href="#" id="btn-mole-update" title="检查并更新 Mole 到最新稳定版">更新面板</a>
+      <a href="#" id="restart" title="结束当前面板进程并启动新进程">重启</a>
       <span style="opacity:.3">|</span>
-      <a href="#" id="quit">退出面板</a>
+      <a href="#" id="btn-mole-update" title="检查并更新 MoleClis 到最新稳定版">更新</a>
+      <span style="opacity:.3">|</span>
+      <a href="#" id="quit">退出</a>
     </div>
   </div>
 </aside>
@@ -1594,7 +1623,7 @@ async function loadOverview() {
     const cpu = s.cpu || {}, mem = s.memory || {};
     const d = (s.disks || [])[0] || {};
     $("#brand-sub").textContent = h.model || "";
-    $("#ver").textContent = "Mole " + (META.version || "");
+    $("#ver").textContent = "MoleClis " + (META.version || "");
     $("#ov-sub").textContent = [h.model, h.cpu_model, h.total_ram, h.os_version].filter(Boolean).join(" · ") +
       (s.uptime ? " · 已运行 " + s.uptime : "");
     $("#ov-health").textContent = s.health_score != null ? s.health_score : "—";
@@ -2083,7 +2112,7 @@ let META = {};
   try {
     META = await api("/api/meta");
     HOME = META.home || "/Users";
-    $("#ver").textContent = "Mole " + META.version;
+    $("#ver").textContent = "MoleClis " + META.version;
     $("#disk-path").value = HOME;
   } catch (e) {}
   loadOverview();
@@ -2105,7 +2134,7 @@ $("#btn-mole-update").onclick = async (e) => {
     const r = await runJob("mole.update", {}, {log: $("#upd-log"), state: $("#upd-state"), label: "Mole 版本更新"});
     try {
       META = await api("/api/meta?refresh=1");
-      $("#ver").textContent = "Mole " + (META.version || "");
+      $("#ver").textContent = "MoleClis " + (META.version || "");
     } catch (err) {}
     $("#upd-sub").textContent = r.ok
       ? "更新流程结束 · 当前版本 " + (META.version || "?")
@@ -2113,6 +2142,25 @@ $("#btn-mole-update").onclick = async (e) => {
   } finally {
     delete running["mole-update"];
   }
+};
+
+$("#restart").onclick = async (e) => {
+  e.preventDefault();
+  if (!confirm("重启 MoleClis 面板？正在运行的任务会被中断，服务会在约 2 秒后恢复。")) return;
+  try { await api("/api/restart", {method: "POST", body: {}}); } catch (err) {}
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:rgba(18,20,16,.72);color:#f2f3ef;font-size:14px;letter-spacing:.2px";
+  box.textContent = "面板重启中…";
+  document.body.appendChild(box);
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries += 1;
+    try {
+      const r = await fetch("/api/ping", {cache: "no-store"});
+      if (r.ok) { clearInterval(timer); location.reload(); return; }
+    } catch (err) {}
+    if (tries > 40) { clearInterval(timer); box.textContent = "重启超时，请到终端运行 ./start-panel.sh"; }
+  }, 500);
 };
 
 $("#quit").onclick = async (e) => {
