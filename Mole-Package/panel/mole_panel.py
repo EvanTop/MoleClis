@@ -562,6 +562,10 @@ def get_meta(force=False):
 def warm_cache():
     def _work():
         try:
+            get_status()
+        except Exception:
+            pass
+        try:
             get_apps()
         except Exception:
             pass
@@ -632,6 +636,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/favicon.ico":
             self._send(204, "", "image/x-icon")
+            return
+        if path == "/logo.svg":
+            here = os.path.dirname(os.path.abspath(__file__))
+            data = None
+            for cand in (os.path.join(here, "logo.svg"),
+                         os.path.join(os.path.dirname(here), "logo.svg")):
+                try:
+                    with open(cand, "rb") as fh:
+                        data = fh.read()
+                    break
+                except OSError:
+                    continue
+            if data is None:
+                self._error("logo.svg not found", 404)
+            else:
+                self._send(200, data, "image/svg+xml")
             return
 
         if path == "/api/ping":
@@ -897,7 +917,7 @@ HTML = r"""<!DOCTYPE html>
     display: flex; align-items: center; justify-content: center;
     overflow: hidden; flex: 0 0 30px;
   }
-  .brand .mark svg { width: 100%; height: 100%; display: block; }
+  .brand .mark img { width: 100%; height: 100%; display: block; object-fit: cover; }
   .brand .txt { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
   .brand .txt b { font-size: 14px; font-weight: 600; letter-spacing: -.1px; }
   .brand small { font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
@@ -1179,7 +1199,7 @@ HTML = r"""<!DOCTYPE html>
 </script>
 <aside>
   <div class="brand">
-    <div class="mark"><svg role="img" aria-label="MoleClis" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1500 1499.999933" preserveAspectRatio="xMidYMid meet"><defs><g/><clipPath id="mcLogoClip"><rect x="0" y="0"/></clipPath></defs><rect x="-150" fill="#ffffff" y="-149.999993" fill-opacity="1"/><rect x="-150" fill="#c8f136" y="-149.999993" fill-opacity="1"/><g transform="matrix(1, 0, 0, 1, 337, 318)"><g clip-path="url(#mcLogoClip)"><g fill="#000000" fill-opacity="1"><g transform="translate(0.292846, 798.535463)"><g><path d="M 29.9375 0 L 29.9375 -698.640625 L 189.625 -698.640625 L 238.53125 -387.25 L 287.4375 -698.640625 L 447.125 -698.640625 L 447.125 0 L 321.375 0 L 321.375 -386.25 L 271.46875 0 L 204.609375 0 L 155.703125 -386.25 L 155.703125 0 Z M 29.9375 0 "/></g></g></g><g fill="#000000" fill-opacity="1"><g transform="translate(472.377808, 798.535463)"><g><path d="M 129.75 0 C 101.800781 0 78.175781 -9.644531 58.875 -28.9375 C 39.582031 -48.238281 29.9375 -71.863281 29.9375 -99.8125 L 29.9375 -598.84375 C 29.9375 -626.78125 39.582031 -650.394531 58.875 -669.6875 C 78.175781 -688.988281 101.800781 -698.640625 129.75 -698.640625 L 223.5625 -698.640625 C 251.507812 -698.640625 275.128906 -688.988281 294.421875 -669.6875 C 313.722656 -650.394531 323.375 -626.78125 323.375 -598.84375 L 323.375 -270.46875 L 197.609375 -270.46875 L 197.609375 -572.890625 C 197.609375 -578.878906 195.613281 -583.867188 191.625 -587.859375 C 187.632812 -591.847656 182.644531 -593.84375 176.65625 -593.84375 C 170.664062 -593.84375 165.675781 -591.847656 161.6875 -587.859375 C 157.695312 -583.867188 155.703125 -578.878906 155.703125 -572.890625 L 155.703125 -126.75 C 155.703125 -120.757812 157.695312 -115.769531 161.6875 -111.78125 C 165.675781 -107.789062 170.664062 -105.796875 176.65625 -105.796875 C 182.644531 -105.796875 187.632812 -107.789062 191.625 -111.78125 C 195.613281 -115.769531 197.609375 -120.757812 197.609375 -126.75 L 197.609375 -164.6875 L 323.375 -164.6875 L 323.375 -99.8125 C 323.375 -71.863281 313.722656 -48.238281 294.421875 -28.9375 C 275.128906 -9.644531 251.507812 0 223.5625 0 Z M 129.75 0 "/></g></g></g></g></g></svg></div>
+    <div class="mark"><img src="/logo.svg" alt="MoleClis"></div>
     <div class="txt"><b>MoleClis 面板</b><small id="brand-sub">本地 CLI 控制台</small></div>
   </div>
   <nav>
@@ -1622,7 +1642,6 @@ async function loadOverview() {
     const h = s.hardware || {};
     const cpu = s.cpu || {}, mem = s.memory || {};
     const d = (s.disks || [])[0] || {};
-    $("#brand-sub").textContent = h.model || "";
     $("#ver").textContent = "MoleClis " + (META.version || "");
     $("#ov-sub").textContent = [h.model, h.cpu_model, h.total_ram, h.os_version].filter(Boolean).join(" · ") +
       (s.uptime ? " · 已运行 " + s.uptime : "");
